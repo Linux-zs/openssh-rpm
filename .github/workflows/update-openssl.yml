@@ -1,0 +1,50 @@
+name: Track OpenSSL 3.5 LTS
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-openssl
+
+jobs:
+  update:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Refresh the OpenSSL source pin
+        id: openssl
+        shell: bash
+        run: |
+          version=$(git ls-remote --refs --tags https://github.com/openssl/openssl.git 'refs/tags/openssl-3.5.*' |
+            python3 scripts/update-openssl.py)
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Open or refresh the OpenSSL update
+        id: pr
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          branch: automation/openssl-3.5
+          add-paths: |
+            openssh.spec
+            sources.sha256
+          commit-message: Update OpenSSL to ${{ steps.openssl.outputs.version }}
+          title: Update OpenSSL to ${{ steps.openssl.outputs.version }}
+          body: |
+            Update to the latest stable OpenSSL 3.5 LTS release. The source SHA-256
+            is pinned from the upstream release and the RPM revision is incremented.
+      - name: Run the RPM build on the update branch
+        if: steps.pr.outputs.pull-request-operation == 'created' || steps.pr.outputs.pull-request-operation == 'updated'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_BRANCH: ${{ steps.pr.outputs.pull-request-branch }}
+        run: gh workflow run build-rpm.yml --ref "$UPDATE_BRANCH"

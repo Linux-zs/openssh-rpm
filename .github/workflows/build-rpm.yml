@@ -1,0 +1,81 @@
+name: Build OpenSSH RPMs
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        type: string
+        required: false
+      source_pin_artifact:
+        type: string
+        required: false
+  push:
+    branches: [main]
+    paths:
+      - openssh.spec
+      - scripts/build-rpm.sh
+      - scripts/verify-rpm.sh
+      - scripts/centos7-vault.repo
+      - sources.sha256
+      - .github/workflows/build-rpm.yml
+  pull_request:
+    paths:
+      - openssh.spec
+      - scripts/build-rpm.sh
+      - scripts/verify-rpm.sh
+      - scripts/centos7-vault.repo
+      - sources.sha256
+      - .github/workflows/build-rpm.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }} x86_64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: el7
+            image: docker.io/library/centos:7
+          - target: el8
+            image: docker.io/library/almalinux:8
+          - target: el9
+            image: docker.io/library/almalinux:9
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.checkout_ref || github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.source_pin_artifact != ''
+        with:
+          name: ${{ inputs.source_pin_artifact }}
+      - name: Build RPMs
+        env:
+          BUILD_IMAGE: ${{ matrix.image }}
+        run: |
+          mkdir -p artifacts
+          docker run --rm \
+            -v "$PWD:/workspace:ro" \
+            -v "$PWD/artifacts:/artifacts" \
+            -w /workspace "$BUILD_IMAGE" \
+            bash scripts/build-rpm.sh /artifacts
+      - name: Verify installed RPMs and SSH login
+        env:
+          BUILD_IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm \
+            -v "$PWD/scripts:/scripts:ro" \
+            -v "$PWD/artifacts:/artifacts:ro" \
+            "$BUILD_IMAGE" bash /scripts/verify-rpm.sh /artifacts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openssh-rpm-${{ matrix.target }}-x86_64
+          path: artifacts/*.rpm
+          if-no-files-found: error
+          compression-level: 0

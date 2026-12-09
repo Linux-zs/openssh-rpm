@@ -1,7 +1,10 @@
-%global static_libcrypto 1
-%global without_openssl 1
-%global ver 10.0p1
-%global rel 1%{?dist}
+%global ver 10.0p2
+# The upstream archive directory can differ from the package version.
+%global source_version 10.0p1
+%global openssl_version 3.5.10
+%global rpm_revision 2
+%global rel %{rpm_revision}%{?dist}
+%global debug_package %{nil}
 
 # OpenSSH privilege separation requires a user & group ID
 %global sshd_uid    74
@@ -16,23 +19,11 @@
 # Do we want to disable building of gnome-askpass? (1=yes 0=no)
 %global no_gnome_askpass 0
 
-# Do we want to link against a static libcrypto? (1=yes 0=no)
-%global static_libcrypto 0
-
 # Do we want smartcard support (1=yes 0=no)
 %global scard 0
 
 # Use GTK2 instead of GNOME in gnome-ssh-askpass
 %global gtk2 1
-
-%global without_openssl 0
-# build without openssl where 1.1.1 is not available
-%if %{defined fedora} && 0%{?fedora} <= 28
-%global without_openssl 1
-%endif
-%if %{defined rhel} && 0%{?rhel} <= 7
-%global without_openssl 1
-%endif
 
 # Do we want kerberos5 support (1=yes 0=no)
 %global kerberos5 1
@@ -46,10 +37,6 @@
 # RedHat <= 7.2 and Red Hat Advanced Server 2.1 are examples.
 # rpm -ba|--rebuild --define 'no_gtk2 1'
 %{?no_gtk2:%global gtk2 0}
-
-# Options for static OpenSSL link:
-# rpm -ba|--rebuild --define "static_openssl 1"
-%{?static_openssl:%global static_libcrypto 1}
 
 # Options for Smartcard support: (needs libsectok and openssl-engine)
 # rpm -ba|--rebuild --define "smartcard 1"
@@ -73,28 +60,29 @@ Release: %{rel}rescue
 Release: %{rel}
 %endif
 URL: https://www.openssh.com/portable.html
-Source0: https://cloudflare.cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.0p2.tar.gz
-Source1: https://github.com/sigmavirus24/x11-ssh-askpass/archive/refs/tags/1.2.4.1.tar.gz
-Source2: https://github.com/openssl/openssl/releases/download/openssl-3.5.3/openssl-3.5.3.tar.gz
+Source0: https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-%{version}.tar.gz
+Source1: https://github.com/sigmavirus24/x11-ssh-askpass/archive/refs/tags/%{aversion}.tar.gz
+Source2: https://github.com/openssl/openssl/releases/download/openssl-%{openssl_version}/openssl-%{openssl_version}.tar.gz
 License: BSD
 Group: Applications/Internet
 BuildRoot: %{_tmppath}/%{name}-%{version}-buildroot
 Obsoletes: ssh < %{version}
 Requires: initscripts >= 5.20
-BuildRequires: perl
-BuildRequires: /bin/login
-BuildRequires: glibc-devel, pam
+BuildRequires: binutils, gcc, make
+BuildRequires: perl, perl-IPC-Cmd, perl-Time-Piece
+BuildRequires: glibc-devel, pam-devel, zlib-devel
 %if ! %{no_x11_askpass}
-BuildRequires: /usr/include/X11/Xlib.h
+BuildRequires: libX11-devel
 # Xt development tools
 BuildRequires: libXt-devel
 # Provides xmkmf
 BuildRequires: imake
-# Rely on relatively recent gtk
-BuildRequires: gtk2-devel
 %endif
 %if ! %{no_gnome_askpass}
 BuildRequires: pkgconfig
+%if %{gtk2}
+BuildRequires: gtk2-devel
+%endif
 %endif
 %if %{kerberos5}
 BuildRequires: krb5-devel
@@ -168,11 +156,10 @@ environment.
 %prep
 
 %if ! %{no_x11_askpass}
-%setup -q -a 1
+%setup -q -n openssh-%{source_version} -a 1 -a 2
 %else
-%setup -q
+%setup -q -n openssh-%{source_version} -a 2
 %endif
-tar -xzf %{SOURCE2} -C ..
 
 
 %build
@@ -180,20 +167,16 @@ tar -xzf %{SOURCE2} -C ..
 CFLAGS="$RPM_OPT_FLAGS -Os"; export CFLAGS
 %endif
 
-pushd ../openssl-3.5.3
-./config --prefix=%{_prefix} --openssldir=/etc/pki/tls no-shared  no-dso no-tests
-make -j$(nproc)
-make install_sw
+openssl_dir="$PWD/openssl-%{openssl_version}"
+pushd "$openssl_dir"
+./config --openssldir=/etc/pki/tls no-shared no-dso no-tests -fPIC
+make %{?_smp_mflags}
 popd
 
-
-
-unset CFLAGS LDFLAGS LIBS CPPFLAGS
-export CFLAGS="-I/root/rpmbuild/BUILD/openssl-3.5.3/include -fPIC"
-export LDFLAGS="-L/root/rpmbuild/BUILD/openssl-3.5.3 -Wl,-z,relro -Wl,-z,now -Wl,-z,noexecstack -pie"
-export LIBS="/root/rpmbuild/BUILD/openssl-3.5.3/libcrypto.a \
-             /root/rpmbuild/BUILD/openssl-3.5.3/libssl.a \
-             -ldl -lpthread -lz"
+# Prefer the bundled headers and static libcrypto.a during configure and linking.
+export CPPFLAGS="-I$openssl_dir/include ${CPPFLAGS:-}"
+export LDFLAGS="-L$openssl_dir ${LDFLAGS:-%{?build_ldflags}}"
+export LIBS="-ldl -pthread ${LIBS:-}"
 %configure \
 	--sysconfdir=%{_sysconfdir}/ssh \
 	--libexecdir=%{_libexecdir}/openssh \
@@ -204,9 +187,7 @@ export LIBS="/root/rpmbuild/BUILD/openssl-3.5.3/libcrypto.a \
 	--mandir=%{_mandir} \
 	--with-mantype=man \
 	--disable-strip \
-	--with-ssl-dir=/root/rpmbuild/BUILD/openssl-3.5.3 \
 	--with-ssl-engine \
-  --without-openssl-header-check \
 %if %{scard}
 	--with-smartcard \
 %endif
@@ -216,13 +197,9 @@ export LIBS="/root/rpmbuild/BUILD/openssl-3.5.3/libcrypto.a \
 	--with-pam \
 %endif
 %if %{kerberos5}
-	 --with-kerberos5=$K5DIR \
+	--with-kerberos5="${K5DIR:-%{_prefix}}" \
 %endif
 
-
-#%if %{static_libcrypto}
-##perl -pi -e "s|-lcrypto|%{_libdir}/libcrypto.a|g" Makefile
-#%endif
 
 make
 
@@ -266,6 +243,9 @@ install -d $RPM_BUILD_ROOT/etc/pam.d/
 install -d $RPM_BUILD_ROOT/etc/rc.d/init.d
 install -d $RPM_BUILD_ROOT%{_libexecdir}/openssh
 install -m644 contrib/redhat/sshd.pam  $RPM_BUILD_ROOT/etc/pam.d/sshd
+# Use the system PAM stack without the obsolete pam_stack module.
+sed -i -E 's/required[[:space:]]+pam_stack\.so[[:space:]]+service=system-auth/include system-auth/' \
+    "$RPM_BUILD_ROOT/etc/pam.d/sshd"
 install -m755 contrib/redhat/sshd.init $RPM_BUILD_ROOT/etc/rc.d/init.d/sshd
 
 %if ! %{no_x11_askpass}
@@ -289,6 +269,22 @@ install -m 755 contrib/redhat/gnome-ssh-askpass.sh $RPM_BUILD_ROOT%{_sysconfdir}
 install -D -m 755 contrib/ssh-copy-id $RPM_BUILD_ROOT/usr/bin/ssh-copy-id
 install -D -m 644 contrib/ssh-copy-id.1 $RPM_BUILD_ROOT/usr/share/man/man1/ssh-copy-id.1
 perl -pi -e "s|$RPM_BUILD_ROOT||g" $RPM_BUILD_ROOT%{_mandir}/man*/*
+
+%check
+ssh_version=$("$RPM_BUILD_ROOT%{_bindir}/ssh" -V 2>&1)
+case "$ssh_version" in
+    "OpenSSH_%{version}, OpenSSL %{openssl_version} "*) ;;
+    *) echo "Unexpected SSH version: $ssh_version" >&2; exit 1 ;;
+esac
+for binary in "$RPM_BUILD_ROOT%{_bindir}/ssh" "$RPM_BUILD_ROOT%{_sbindir}/sshd" \
+    "$RPM_BUILD_ROOT%{_libexecdir}/openssh/sshd-auth" \
+    "$RPM_BUILD_ROOT%{_libexecdir}/openssh/sshd-session"; do
+    dynamic_tags=$(readelf -d "$binary")
+    if echo "$dynamic_tags" | grep -E '\(NEEDED\).*\[(libcrypto|libssl)\.so'; then
+        echo "Unexpected direct dependency on shared OpenSSL: $binary" >&2
+        exit 1
+    fi
+done
 
 %clean
 rm -rf $RPM_BUILD_ROOT
@@ -327,9 +323,14 @@ fi
 	-g sshd -M -r sshd 2>/dev/null || :
 
 %post server
+set -e
 /sbin/chkconfig --add sshd
-chmod 600 /etc/ssh/ssh_host_*key
-chown root:root /etc/ssh/ssh_host_*key
+for host_key in /etc/ssh/ssh_host_*key; do
+    if [ -f "$host_key" ]; then
+        chmod 600 "$host_key"
+        chown root:root "$host_key"
+    fi
+done
 %postun server
 /sbin/service sshd condrestart > /dev/null 2>&1 || :
 
