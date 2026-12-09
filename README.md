@@ -4,13 +4,30 @@
 
 ## 下载 RPM
 
-在 [GitHub Releases](https://github.com/Linux-zs/openssh-rpm/releases) 下载系统对应的包。每个目标提供二进制 RPM 和用于重新打包的 `.src.rpm`。安装服务端和客户端时，选择同一版本及发行号的 `openssh`、`openssh-clients` 和 `openssh-server`。自动发布的版本附带 `SHA256SUMS`，可用来核对下载文件。
+按系统版本选取对应的二进制 RPM。自动发布的版本附带 `SHA256SUMS`，可用来核对下载文件。[GitHub Releases](https://github.com/Linux-zs/openssh-rpm/releases)
 
 | RPM 后缀 | 构建和验证环境 |
 | --- | --- |
 | `.el7.x86_64.rpm` | CentOS 7.9（CentOS Vault） |
 | `.el8.x86_64.rpm` | AlmaLinux 8 |
 | `.el9.x86_64.rpm` | AlmaLinux 9 |
+
+### 选择要安装的 RPM
+
+| 包名 | 提供什么 | 什么时候装 |
+| --- | --- | --- |
+| `openssh`（包名无子包后缀） | 基础包，包含 `ssh-keygen`、`scp`、`ssh-copy-id` 和客户端、服务端共用的文件 | 安装本项目的任一子包时必装 |
+| `openssh-clients` | `ssh`、`sftp`、`ssh-agent`、`ssh-add` 等客户端工具 | 本机要连接其他 SSH 主机时必装 |
+| `openssh-server` | `sshd`、服务端配置、PAM 配置和 SFTP 服务端 | 本机要接受其他机器的 SSH 或 SFTP 连接时必装 |
+| `openssh-askpass` | X11 图形口令提示，供需要弹窗输入 SSH 口令或密钥保护口令的程序调用 | 可选，按桌面程序的需要安装 |
+| `openssh-askpass-gnome` | 基于 GTK 的图形口令提示，可由支持 `SSH_ASKPASS` 的程序调用 | 可选，需要 GTK 版提示时安装 |
+| `openssh-*.src.rpm` | 源码和打包配方，用于重新构建 RPM | 重新打包时使用 |
+
+- **只连接其他机器**时，装 `openssh` 和 `openssh-clients`。
+- **只接受远程连接**时，装 `openssh` 和 `openssh-server`。
+- **既连接其他机器也接受连接**时，三个包都装。
+
+终端里的常规 SSH 登录、密钥登录和 SFTP 都可以省略两个 askpass 包。各二进制子包要求与基础包的版本和发行号完全一致。升级时，把已安装的子包也换成同一发行版、同一版本及发行号的 RPM。
 
 ## GitHub Actions 自动构建
 
@@ -61,21 +78,19 @@ docker run --rm -v "$PWD/scripts:/scripts:ro" -v "$output:/artifacts:ro" \
 
 升级后检查 `/etc/ssh/` 和 `/etc/pam.d/` 下的 `.rpmnew` 文件，将需要的新配置合并到当前配置中。
 
-1. 下载已构建好的 RPM 包（或使用你自己打包生成的 RPM）。
-2. 将三个包放在同一目录，按实际文件名替换示例中的版本和发行号。EL7 使用 `yum localinstall`。
+1. 按上面的用途选择要装的包，也可以使用自己构建的 RPM。
+2. 把所选 RPM 放在同一目录。下面以 EL9 同时安装客户端和服务端为例，按实际文件名替换版本和发行号。EL7 使用 `yum localinstall`。
    ```bash
    nvr=10.6p2-1.el9
    sudo dnf install "./openssh-${nvr}.x86_64.rpm" \
      "./openssh-clients-${nvr}.x86_64.rpm" "./openssh-server-${nvr}.x86_64.rpm"
    ```
-3. 检查配置后再重启服务。
+3. 安装了服务端时，检查配置后再重启服务。
    ```bash
    sudo /usr/sbin/sshd -t && sudo systemctl restart sshd
    ```
-4. 验证
-   ```bash
-   ssh -V
-   ```
+4. 安装了客户端时，可用 `ssh -V` 验证版本。安装了服务端时，从另一终端测试能否重新登录。
+
 ## ❓ 常见问题（FAQ）
 
 ### 1. 为什么要静态链接 OpenSSL？
