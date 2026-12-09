@@ -1,92 +1,77 @@
 # openssh-rpm
 
-提供 OpenSSH RPM 构建配置，编译时静态链接随源码构建的 OpenSSL。
+为 EL7、EL8 和 EL9 构建 x86_64 OpenSSH RPM。RPM 静态链接 `openssh.spec` 中锁定的 OpenSSL 3.5 LTS，并提供客户端、服务端和可选的图形化口令提示工具。
 
-## 📦 仓库内容
-- `openssh.spec`  
-  1. 构建 spec 中锁定的 OpenSSH 版本，静态链接锁定的 OpenSSL 3.5 LTS 版本
-  2. 默认启用 ssh-copy-id 及其 man 页面
-  3. 去掉 strip 方便调试；关闭 debuginfo 减少体积
-  4. 打包 PAM、SysV init 脚本、x11-askpass、gnome-askpass，并启用 Kerberos 5
+## 下载 RPM
+
+在 [GitHub Releases](https://github.com/Linux-zs/openssh-rpm/releases) 下载系统对应的包。每个目标提供二进制 RPM 和用于重新打包的 `.src.rpm`。安装服务端和客户端时，选择同一版本及发行号的 `openssh`、`openssh-clients` 和 `openssh-server`。自动发布的版本附带 `SHA256SUMS`，可用来核对下载文件。
+
+| RPM 后缀 | 构建和验证环境 |
+| --- | --- |
+| `.el7.x86_64.rpm` | CentOS 7.9（CentOS Vault） |
+| `.el8.x86_64.rpm` | AlmaLinux 8 |
+| `.el9.x86_64.rpm` | AlmaLinux 9 |
 
 ## GitHub Actions 自动构建
 
-修改 spec、构建脚本、源码校验文件或工作流的 PR，以及将这些改动推送到 `main`，都会触发构建。也可以在仓库的 **Actions → Build OpenSSH RPMs → Run workflow** 手动运行。
+修改 `openssh.spec`、`sources.sha256` 或 RPM 构建和验证相关文件时，PR 和推送到 `main` 都会触发 **Build OpenSSH RPMs**。也可以通过 **Run workflow** 手动构建当前锁定版本。通过验证的包可在该次运行的 **Artifacts** 下载。[构建工作流](https://github.com/Linux-zs/openssh-rpm/actions/workflows/build-rpm.yml)
 
-每次运行分别在 CentOS 7.9、AlmaLinux 8 和 AlmaLinux 9 容器中构建 x86_64 RPM。运行完成后，在 **Artifacts** 下载对应的 `openssh-rpm-el7-x86_64`、`openssh-rpm-el8-x86_64` 或 `openssh-rpm-el9-x86_64`，其中包含二进制 RPM 和源码 RPM。EL7 使用 CentOS Vault 归档仓库。
-
-构建后，每个目标都在一个全新的同版本容器中校验 RPM 摘要并安装二进制包。验证步骤生成临时主机密钥和客户端密钥，检查 `sshd` 配置，再用非 root 用户通过回环地址完成启用 PAM 的公钥登录和远程命令执行。安装脚本报错或登录失败时，工作流会停止当前目标并保留日志。通过验证后才上传构建产物。
+每个目标都在全新的同版本容器中检查 RPM 摘要并安装二进制包。验证过程生成临时主机密钥和客户端密钥，运行 `sshd -t`，再以非 root 用户通过回环地址完成启用 PAM 的公钥登录并执行 `id -un`。具体错误可在该次运行的 **Verify installed RPMs and SSH login** 步骤查看。
 
 ### 跟踪并发布 OpenSSH
 
-**Track and release OpenSSH** 每天检查一次 OpenSSH 官方发布说明，也可以在默认分支上通过 Actions 手动运行。工作流校验最新 Portable 源码包的官方 SHA-256，从压缩包读取顶层目录，并在构建用的 `openssh.spec` 和 `sources.sha256` 中锁定新版本。
+**Track and release OpenSSH** 每天检查 OpenSSH 官方发布说明。首次部署后可以等待定时运行，也可以打开工作流，选择默认分支 `main` 并点击 **Run workflow** 立即检查。工作流验证上游 SHA-256，读取源码包顶层目录，并更新构建候选的 `openssh.spec` 和 `sources.sha256`。[OpenSSH 发布工作流](https://github.com/Linux-zs/openssh-rpm/actions/workflows/release-openssh.yml)
 
-EL7、EL8、EL9 全部构建通过后，工作流将更新提交到默认分支，并创建 `openssh-<版本>` 标签。GitHub Release 随后发布各目标的二进制 RPM、源码 RPM 和 `SHA256SUMS`。如果上传中断，再次处理同一版本时会从已有标签重建并补发。已公开发布的版本会跳过。[GitHub Releases](https://github.com/Linux-zs/openssh-rpm/releases)
+EL7、EL8、EL9 全部构建和验证通过后，工作流将更新提交到默认分支，创建 `openssh-<版本>` 标签，并发布二进制 RPM、源码 RPM 和 `SHA256SUMS`。如果上传中断，再次处理同一版本时会从已有标签重建并补发。已公开发布的版本会跳过。
 
-发布作业使用仓库内置的 `GITHUB_TOKEN`。仓库规则需要允许这个工作流向默认分支写入提交并创建发布标签。构建仍可独立运行。
+发布作业通过工作流中的 `contents: write` 使用 GitHub 内置的 `GITHUB_TOKEN`，无需另建 PAT 或 Secret。若发布步骤报告拒绝推送，请检查默认分支和发布标签的保护规则是否允许该工作流写入。[GitHub Rulesets](https://github.com/Linux-zs/openssh-rpm/rules)
 
 ### 跟踪 OpenSSL
 
 **Track OpenSSL 3.5 LTS** 每天查询一次上游正式发行版，也可以在 Actions 手动运行。发现新的 3.5 补丁版本时，工作流会更新源码版本和 SHA-256、递增 RPM Release，创建或更新 PR，并在更新分支上运行 RPM 构建。合并 PR 后，后续构建使用新的锁定版本。
 
-启用时，在 **Settings → Actions → General → Workflow permissions** 勾选 **Allow GitHub Actions to create and approve pull requests**。若 PR 上的检查提示 **Approve workflows to run**，具有写权限的维护者可以批准该次 PR 检查。
+要让工作流自动创建 OpenSSL 更新 PR，在 **Settings → Actions → General → Workflow permissions** 勾选 **Allow GitHub Actions to create and approve pull requests** 并保存。该选项用于 OpenSSL 的更新 PR。若 PR 上的检查提示 **Approve workflows to run**，具有写权限的维护者可以批准该次检查。[仓库 Actions 设置](https://github.com/Linux-zs/openssh-rpm/settings/actions)
 
 公开仓库连续 60 天无活动时，GitHub 会停用定时工作流，可在 Actions 中重新启用。[GitHub 定时工作流说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 
-## 🔧 自行打包方法
-如果你希望自己打包 RPM，可以按照以下步骤操作：
+## 本地构建与验证
 
-0. 克隆仓库：
-   ```bash
-   git clone https://github.com/Linux-zs/openssh-rpm.git
-   ```
-1. 安装必要工具：
-   ```bash
-   yum groups install "Development Tools"
-   yum install -y rpm-build rpmdevtools libXt-devel gcc make perl perl-IPC-Cmd perl-Time-Piece pam-devel zlib-devel krb5-devel gtk2-devel imake
-   ```
-   el8仓库如果没有imake的包，用下面链接安装：
-   ```bash
-   yum install -y https://www.rpmfind.net/linux/almalinux/8.10/PowerTools/x86_64/os/Packages/imake-1.0.7-11.el8.x86_64.rpm
-   ```
-2. 初始化打包目录：
-   ```bash
-   rpmdev-setuptree
-   cp openssh-rpm/openssh.spec ~/rpmbuild/SPECS/
-   ```
-3. 下载源码包（根据 openssh.spec 中的定义）：
-   ```bash
-   cd ~/rpmbuild/SPECS/
-   spectool -g -R openssh.spec
-   ```
-4. 开始打包：
-   ```bash
-   rpmbuild -ba openssh.spec
-   ```
-5. 打包完成后，生成的 RPM 包会出现在：
-   ```bash
-   ~/rpmbuild/RPMS/
-   ```
+在 x86_64 Linux 上可以用 Docker 运行与 Actions 相同的脚本。下面以 EL9 为例，EL7 和 EL8 分别使用 `centos:7` 和 `almalinux:8`，并更换输出目录。
+
+```bash
+git clone https://github.com/Linux-zs/openssh-rpm.git
+cd openssh-rpm
+image=almalinux:9
+output=$(mktemp -d "$PWD/artifacts-el9.XXXXXXXX")
+echo "$output"
+
+docker run --rm -v "$PWD:/workspace:ro" -v "$output:/artifacts" \
+  -w /workspace "$image" bash scripts/build-rpm.sh /artifacts
+docker run --rm -v "$PWD/scripts:/scripts:ro" -v "$output:/artifacts:ro" \
+  "$image" bash /scripts/verify-rpm.sh /artifacts
+```
+
+## 安装和升级
+
 ⚠️ **升级建议必备份以下文件**  
 > `/etc/ssh/sshd_config`  
 > `/etc/ssh/ssh_config`  
 > `/etc/pam.d/sshd`  
 > 以及所有 `/etc/ssh/ssh_host_*key` 私钥文件
 
-如果这些文件没有自定义修改过，升级通常会尝试覆盖这些配置，比如默认不允许root登录等。如果修改过，则会创建一个带有.rpmnew后缀新的文件，用户可根据自己情况决定使用哪一个。
-
-## 🚀 安装 / 升级流程
+升级后检查 `/etc/ssh/` 和 `/etc/pam.d/` 下的 `.rpmnew` 文件，将需要的新配置合并到当前配置中。
 
 1. 下载已构建好的 RPM 包（或使用你自己打包生成的 RPM）。
-2. 安装或升级：
+2. 将三个包放在同一目录，按实际文件名替换示例中的版本和发行号。EL7 使用 `yum localinstall`。
    ```bash
-   yum localinstall openssh-<version>.rpm openssh-server-<version>.rpm openssh-clients-<version>.rpm
+   nvr=10.6p2-1.el9
+   sudo dnf install "./openssh-${nvr}.x86_64.rpm" \
+     "./openssh-clients-${nvr}.x86_64.rpm" "./openssh-server-${nvr}.x86_64.rpm"
    ```
-3. 重启sshd服务
+3. 检查配置后再重启服务。
    ```bash
-   systemctl restart sshd
+   sudo /usr/sbin/sshd -t && sudo systemctl restart sshd
    ```
-   如果你的配置文件修改过，升级后会新生成.rpmnew后缀的文件，如果没有修改过，升级会覆盖原本的配置文件
 4. 验证
    ```bash
    ssh -V
@@ -98,11 +83,8 @@ EL7、EL8、EL9 全部构建通过后，工作流将更新提交到默认分支�
 - 静态链接可以确保 OpenSSH 使用的是打包时指定的 OpenSSL 版本，避免依赖系统库带来的不确定性。
 
 ### 2. 如何回退到系统自带的 OpenSSH？
-- 如果需要回退，可以先卸载本项目的 RPM 包：
-   ```bash
-   yum remove openssh openssh-server openssh-clients
-   yum install -y openssh openssh-server openssh-clients
-   ```
+
+先确认软件仓库中原发行版的三个 OpenSSH 包都可下载。通过主机控制台或其他管理通道，在同一次软件包事务中替换 `openssh`、`openssh-clients` 和 `openssh-server`。恢复需要的配置后，检查 `sshd -t`，并验证能登录。
 
 ## 免责声明
 本项目提供的 OpenSSH RPM 包仅供学习和研究使用。生产环境使用本项目中的任何内容进行实际操作时，请务必谨慎，并自行承担相关风险。
