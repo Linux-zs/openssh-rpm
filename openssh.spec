@@ -1,8 +1,8 @@
-%global ver 10.0p2
+%global ver 10.6p2
 # The upstream archive directory can differ from the package version.
-%global source_version 10.0p1
+%global source_version 10.6p2
 %global openssl_version 3.5.10
-%global rpm_revision 2
+%global rpm_revision 1
 %global rel %{rpm_revision}%{?dist}
 %global debug_package %{nil}
 
